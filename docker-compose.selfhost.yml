@@ -34,8 +34,8 @@ name: multica
 
 services:
   postgres:
-    # Built locally from pgvector/pgvector:pg17 with gosu replaced by setpriv (CVE-2025-68121,
-    # MS-3619). `pull` skips it, `up` builds it only when missing; refresh the base with
+    # Built locally from pgvector/pgvector:pg17-trixie with gosu replaced by setpriv (CVE-2025-68121,
+    # MS-3619; trixie base MS-3003). `pull` skips it, `up` builds it only when missing; refresh the base with
     # `docker compose -f docker-compose.selfhost.yml build --pull postgres`.
     image: multica-postgres:pg17
     build: ./docker/postgres
