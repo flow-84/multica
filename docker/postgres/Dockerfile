@@ -4,7 +4,12 @@
 # program already in the base image.
 # Refresh the base: docker compose -f docker-compose.selfhost.yml build --pull postgres
 # Drop this file and go back to the upstream image once it ships a gosu built with a fixed Go.
-FROM pgvector/pgvector:pg17
+# Debian 13 (trixie) instead of the bookworm default of the pg17 tag: bookworm keeps zlib1g
+# (CVE-2023-45853), libsqlite3-0 (CVE-2025-7458) and libxml2 (CVE-2026-6653) critical without a
+# Debian fix (MS-3003). Same PostgreSQL major, so the data directory carries over; the glibc
+# collation version moves from 2.36 to 2.41, so after the switch run REINDEX DATABASE and
+# ALTER DATABASE ... REFRESH COLLATION VERSION for every database.
+FROM pgvector/pgvector:pg17-trixie
 # Debian point fixes land before the next upstream build (apt, libsasl2, tzdata on 2026-11-11).
 RUN apt-get update \
  && DEBIAN_FRONTEND=noninteractive apt-get upgrade -y --no-install-recommends \
