@@ -29,6 +29,10 @@ export interface Question {
   frage: string
   empfehlung: string | null
   optionen: Option[]
+  /** What the question is about: "**Worum es geht:**", else the first paragraph before it (MS-4745). */
+  zusammenhang: string | null
+  /** Block lines the parser did not map to a field, sent as they are so nothing is dropped (MS-4745). */
+  weitere: string | null
   source: Source
   /** The card asks to be set to done once the answer is there ("Antwort als Kommentar, danach die Karte auf done"). */
   doneAfterAnswer: boolean
@@ -39,6 +43,8 @@ export interface Question {
 const MAX_FRAGE = 700
 const MAX_EMPFEHLUNG = 500
 const MAX_OPTION = 300
+const MAX_ZUSAMMENHANG = 700
+const MAX_WEITERE = 900
 
 const TITLE_RE = /^\s*(?:\S{1,4}\s+)?Entscheidung\b/i
 const FRAGE_LINE_RE = /^\s*(?:[-*]\s*)?(?:\*\*)?Frage(?:\*\*)?:(?:\*\*)?\s*(.*)$/im
@@ -74,33 +80,96 @@ function blockText(md: string): string | null {
   return next >= 0 ? rest.slice(0, next) : rest
 }
 
-/** Fields of the workspace "## Entscheidung" block (Zu entscheiden, Empfehlung, Option A/B/...). */
-export function parseBlock(block: string): Omit<Question, 'source' | 'doneAfterAnswer' | 'hash'> | null {
+type Parsed = Omit<Question, 'source' | 'doneAfterAnswer' | 'hash' | 'zusammenhang' | 'weitere'> & {
+  zusammenhang?: string | null
+  weitere?: string | null
+  /**
+   * Options that make up the hash. Free-form options (MS-4745) are left out, so a question
+   * asked before they were recognised keeps its key and is not asked a second time.
+   */
+  hashOptionen?: Option[]
+}
+
+const plain = (s: string) => clean(s.replace(/\[([^\]]*)\]\([^)]*\)/g, '$1'))
+
+const STRICT_OPTION_RE = /^\s*(?:[-*]\s*)?\*\*Option\s+([A-E])(?:\s*\([^)]*\))?:?\*\*:?\s*(.+)$/i
+// "- **Jetzt melden (Empfehlung):** text": a bullet led by a bold label is a free-form option.
+const FREE_OPTION_RE = /^\s*[-*]\s+\*\*([^*]{1,80}?):?\*\*:?\s*(.*)$/
+const SKIP_FIELD_RE = /^\*\*(Empfehlung|Option|Für dich zu tun|Worum es geht)/i
+
+/**
+ * First prose paragraph of `md` (headings, code and the ✅ line skipped): the context of a
+ * question whose block has no "**Worum es geht:**" (MS-4745).
+ */
+export function firstParagraph(md: string): string | null {
+  const text = md.replace(/```[\s\S]*?(```|$)/g, '\n\n')
+  for (const para of text.split(/\n\s*\n/)) {
+    const lines = para
+      .split('\n')
+      .map((l) => l.trim())
+      .filter((l) => l && !l.startsWith('#') && !l.startsWith('✅') && !l.startsWith('|') && !/^\*\*[^*]+\*\*:?$/.test(l))
+    const p = plain(lines.join(' '))
+    if (p) return cap(p, MAX_ZUSAMMENHANG)
+  }
+  return null
+}
+
+/** Fields of the workspace "## Entscheidung" block (Worum es geht, Zu entscheiden, Empfehlung, Option A/B/...). */
+export function parseBlock(block: string): Parsed | null {
+  // Frage and hash options are found exactly as before MS-4745, so the hash of a question asked
+  // before stays the same. Everything below only adds what used to be dropped.
+  const fieldRe = (name: string) => new RegExp(`^\\s*\\*\\*${name}:?\\*\\*:?\\s*(.+)$`, 'i')
+  const lines = block.split('\n').map((l) => l.trim())
+  const used = new Set<number>()
   const field = (name: string) => {
-    const m = new RegExp(`^\\s*\\*\\*${name}:?\\*\\*:?\\s*(.+)$`, 'im').exec(block)
-    return m ? clean(m[1]) : null
+    const re = fieldRe(name)
+    const n = lines.findIndex((l) => re.test(l))
+    if (n < 0) return null
+    used.add(n)
+    return clean(re.exec(lines[n])![1])
   }
   const optionen: Option[] = []
-  for (const m of block.matchAll(/^\s*(?:[-*]\s*)?\*\*Option\s+([A-E])(?:\s*\([^)]*\))?:?\*\*:?\s*(.+)$/gim)) {
+  lines.forEach((l, n) => {
+    const m = STRICT_OPTION_RE.exec(l)
+    if (!m) return
+    used.add(n)
     const code = m[1].toLowerCase()
     if (!optionen.some((o) => o.code === code)) optionen.push({ code, label: m[1].toUpperCase(), text: cap(clean(m[2]), MAX_OPTION) })
-  }
+  })
+  const hashOptionen = [...optionen]
   let frage = field('Zu entscheiden')
   if (!frage) {
     // A free-form block ("## Entscheidung fl0w"): its first prose line is the question.
-    const line = block
-      .split('\n')
-      .map((l) => l.trim())
-      .find((l) => l && !/^\*\*(Empfehlung|Option|Für dich zu tun|Worum es geht)/i.test(l) && !l.startsWith('|'))
-    frage = line ? clean(line.replace(/^[-*]\s*/, '')) : null
+    const n = lines.findIndex((l) => l && !SKIP_FIELD_RE.test(l) && !l.startsWith('|'))
+    frage = n >= 0 ? clean(lines[n].replace(/^[-*]\s*/, '')) : null
+    if (n >= 0) used.add(n)
   }
   if (!frage) return null
   const empfehlung = field('Empfehlung')
-  return { frage: cap(frage, MAX_FRAGE), empfehlung: empfehlung ? cap(empfehlung, MAX_EMPFEHLUNG) : null, optionen }
+  const zusammenhang = field('Worum es geht')
+  if (!optionen.length) {
+    lines.forEach((l, n) => {
+      const m = FREE_OPTION_RE.exec(l)
+      if (!m || used.has(n) || /^(Für dich zu tun|Empfehlung|Worum es geht|Zu entscheiden)$/i.test(m[1].trim()) || optionen.length >= 5) return
+      used.add(n)
+      const code = String.fromCharCode(97 + optionen.length)
+      const text = clean(m[2]) ? `${clean(m[1])}: ${clean(m[2])}` : clean(m[1])
+      optionen.push({ code, label: code.toUpperCase(), text: cap(text, MAX_OPTION) })
+    })
+  }
+  const rest = lines.filter((l, n) => l && !used.has(n)).map((l) => plain(l.replace(/^[-*]\s+/, '• ')))
+  return {
+    frage: cap(frage, MAX_FRAGE),
+    empfehlung: empfehlung ? cap(empfehlung, MAX_EMPFEHLUNG) : null,
+    optionen,
+    hashOptionen,
+    zusammenhang: zusammenhang ? cap(zusammenhang, MAX_ZUSAMMENHANG) : null,
+    weitere: rest.length ? cap(rest.join('\n'), MAX_WEITERE) : null,
+  }
 }
 
 /** "Frage: ..." style (MS-4276): question line, "(a) ..." option lines, "Empfehlung: ..." line. */
-export function parseFrageStyle(md: string): Omit<Question, 'source' | 'doneAfterAnswer' | 'hash'> | null {
+export function parseFrageStyle(md: string): Parsed | null {
   const m = FRAGE_LINE_RE.exec(md)
   if (!m) return null
   let frage = clean(m[1])
@@ -124,8 +193,23 @@ function titleQuestion(title: string): string {
   return clean(title.replace(/^\s*(?:\S{1,4}\s+)?Entscheidung(?:\s+(?:für\s+)?fl0w)?\s*[:\-–]?\s*/i, '')) || clean(title)
 }
 
-function finish(q: Omit<Question, 'source' | 'doneAfterAnswer' | 'hash'>, source: Source, doneText: string): Question {
-  return { ...q, source, doneAfterAnswer: DONE_RE.test(doneText), hash: questionHash(q.frage, q.optionen) }
+/** `before` = the text in front of the question: its first paragraph is the fallback context. */
+function finish(q: Parsed, source: Source, doneText: string, before: string): Question {
+  const { hashOptionen, ...rest } = q
+  return {
+    ...rest,
+    zusammenhang: q.zusammenhang ?? firstParagraph(before),
+    weitere: q.weitere ?? null,
+    source,
+    doneAfterAnswer: DONE_RE.test(doneText),
+    hash: questionHash(q.frage, hashOptionen ?? q.optionen),
+  }
+}
+
+/** Markdown in front of the "## Entscheidung" heading, or all of it when there is none. */
+const beforeBlock = (md: string) => {
+  const m = BLOCK_RE.exec(md)
+  return m ? md.slice(0, m.index) : md
 }
 
 /** Whether a card can carry a decision at all; cheap pre-filter before comments are read. */
@@ -153,15 +237,15 @@ export function extractQuestion(
   if (issue.status === 'blocked' && last?.author_type === 'agent') {
     const block = blockText(last.content)
     const q = block ? parseBlock(block) : null
-    if (q) return finish(q, 'kommentar', `${last.content}\n${d}`)
+    if (q) return finish(q, 'kommentar', `${last.content}\n${d}`, beforeBlock(last.content))
   }
   const titled = TITLE_RE.test(issue.title)
   const block = blockText(d)
   const fromBlock = block ? parseBlock(block) : null
-  if (fromBlock) return finish(fromBlock, 'beschreibung', d)
+  if (fromBlock) return finish(fromBlock, 'beschreibung', d, beforeBlock(d))
   const fromFrage = parseFrageStyle(d)
-  if (fromFrage) return finish(fromFrage, 'beschreibung', d)
-  if (titled) return finish({ frage: cap(titleQuestion(issue.title), MAX_FRAGE), empfehlung: null, optionen: [] }, 'titel', d)
+  if (fromFrage) return finish(fromFrage, 'beschreibung', d, d.slice(0, FRAGE_LINE_RE.exec(d)?.index ?? 0))
+  if (titled) return finish({ frage: cap(titleQuestion(issue.title), MAX_FRAGE), empfehlung: null, optionen: [] }, 'titel', d, d)
   return null
 }
 
@@ -173,5 +257,14 @@ export function externalQuestion(frage: string, optionen: string[], empfehlung: 
     .slice(0, 5)
     .map((text, i) => ({ code: String.fromCharCode(97 + i), label: String.fromCharCode(65 + i), text: cap(text, MAX_OPTION) }))
   const f = cap(clean(frage), MAX_FRAGE)
-  return { frage: f, empfehlung: empfehlung ? cap(clean(empfehlung), MAX_EMPFEHLUNG) : null, optionen: opts, source: 'extern', doneAfterAnswer: false, hash: questionHash(f, opts) }
+  return {
+    frage: f,
+    empfehlung: empfehlung ? cap(clean(empfehlung), MAX_EMPFEHLUNG) : null,
+    optionen: opts,
+    zusammenhang: null,
+    weitere: null,
+    source: 'extern',
+    doneAfterAnswer: false,
+    hash: questionHash(f, opts),
+  }
 }

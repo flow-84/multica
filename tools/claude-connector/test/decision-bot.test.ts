@@ -4,12 +4,12 @@ import assert from 'node:assert/strict'
 import { test } from 'node:test'
 import type { Comment, Issue, Project } from '../src/multica.ts'
 import { DecisionBot, type Board } from '../src/decision-bot/bot.ts'
-import { extractQuestion, parseFrageStyle } from '../src/decision-bot/detect.ts'
+import { extractQuestion, firstParagraph, parseBlock, parseFrageStyle, questionHash } from '../src/decision-bot/detect.ts'
 import { Store } from '../src/decision-bot/store.ts'
 import { applyFlags, DEFAULT_ROUTING, readRouting, writeRouting } from '../src/decision-bot/routing.ts'
 import type { Keyboard, Target, Tg, TgUpdate } from '../src/decision-bot/telegram.ts'
 import { DatabaseSync } from 'node:sqlite'
-import { mkdtempSync, rmSync } from 'node:fs'
+import { mkdtempSync, readFileSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { parseTextAnswer, tomorrowNine } from '../src/decision-bot/texts.ts'
@@ -209,7 +209,7 @@ test('Testfrage: Kopf, Frage, Knöpfe Ja, Nein, Bemerkung, Später, Karte öffne
   assert.equal(t.tg.sent.length, 1)
   const m = t.tg.sent[0]
   assert.equal(m.chat, OWNER)
-  assert.match(m.text, /^Entscheidung für MS-1 \(model2star\.com\)\n\nSoll der Test laufen\?/)
+  assert.match(m.text, /^Entscheidung für MS-1 \(model2star\.com\)\nKarte: Entscheidung: Testkarte für den Bot\n\nSoll der Test laufen\?/)
   assert.deepEqual(t.buttons(m), ['Ja', 'Nein', 'Bemerkung', 'Später', 'Karte öffnen'])
   assert.ok(t.data(m).includes('url:https://host.test/m2s/issues/MS-1'))
 })
@@ -434,7 +434,10 @@ test('Blockierte Karte mit Entscheidungsblock im letzten Agentenkommentar wird g
   t.board.issues.push(issue(7, { title: 'sec-hub: Backup-Aufbewahrung', description: 'Technik', status: 'blocked', assignee_type: 'agent', assignee_id: AGENT }))
   t.board.comments_.set('issue-7', [{ id: 'x', author_type: 'agent', author_id: AGENT, content: BLOCK, created_at: '2026-11-25T11:00:00Z' }])
   await ask(t)
-  assert.match(t.tg.sent[0].text, /^Entscheidung für MS-7 .*\n\nSoll der Bot wieder eingeladen/)
+  assert.match(
+    t.tg.sent[0].text,
+    /^Entscheidung für MS-7 .*\nKarte: sec-hub: Backup-Aufbewahrung\n\nWorum es geht: Der Hermes-Bot ist aus dem Discord-Server verschwunden\.\n\nSoll der Bot wieder eingeladen/,
+  )
 })
 
 test('Hat fl0w zuletzt kommentiert, wird nicht gefragt; beantwortet er in Multica, verschwinden die Knöpfe', async () => {
@@ -922,4 +925,90 @@ test('Gruppe: /offen und Hinweistexte aus Offen, Dringend und Später landen in 
   await t.sayIn('/offen', t.tg.topic('Beantwortet')!)
   assert.equal(t.tg.sent.at(-1)!.thread, t.tg.topic('Beantwortet'))
   assert.equal(t.tg.deleted.length, before + 1, 'in Beantwortet wird nichts gelöscht')
+})
+
+// MS-4745: fl0w got "Soll die Störung an STRATO gemeldet werden?" and nothing else (MS-4011, 03.12.2026:
+// „keine ahnung von welcher störung die rede ist“). The comment of 01.12.2026 is the case.
+const MS4011 = readFileSync(new URL('./fixtures/ms-4011-kommentar-2026-12-01.md', import.meta.url), 'utf8')
+
+function ms4011Card(t: ReturnType<typeof setup>) {
+  t.board.issues.push(issue(4011, { title: 'Alarm: gatus web-medium/logopaedie-am-sennefriedhof.de', description: 'Alarm', status: 'blocked', assignee_type: 'agent', assignee_id: AGENT }))
+  t.board.comments_.set('issue-4011', [{ id: 'x', author_type: 'agent', author_id: AGENT, content: MS4011, created_at: '2026-12-01T10:33:57Z' }])
+}
+
+test('MS-4011: Frage kommt mit Kartentitel, Zusammenhang, beiden Optionen und „Für dich zu tun“ an (MS-4745)', async () => {
+  const t = setup()
+  ms4011Card(t)
+  await ask(t)
+  assert.equal(t.tg.sent.length, 1)
+  const m = t.tg.sent[0]
+  assert.match(m.text, /^Entscheidung für MS-4011 \(model2star\.com\)\nKarte: Alarm: gatus web-medium\/logopaedie-am-sennefriedhof\.de\n/)
+  assert.match(m.text, /\n\nWorum es geht: Die Störung lag bei STRATO, nicht an unserem Scan: Alle drei Logopädie-Seiten waren am 01\.12\. ab 08:24 Uhr/)
+  assert.match(m.text, /\n\nSoll die Störung an STRATO gemeldet werden\?\n/)
+  assert.match(m.text, /\nA Jetzt melden \(Empfehlung\): Nur STRATO kann die Ursache finden/)
+  assert.match(m.text, /\nB Abwarten: Kein Aufwand\./)
+  assert.match(m.text, /\nFür dich zu tun: Den Text oben im STRATO-Kundenlogin/)
+  assert.ok(m.text.indexOf('Worum es geht') < m.text.indexOf('Soll die Störung'))
+  assert.deepEqual(t.buttons(m), ['Ja', 'Nein', 'Bemerkung', 'A Jetzt melden (Empfehlung): Nur STRATO kann di…', 'B Abwarten: Kein Aufwand. Bei einer Wiederholun…', 'Später', 'Karte öffnen'])
+  // Code fences and the bold "**Belege**" heading never end up as context.
+  assert.doesNotMatch(m.text, /Betreff:|Belege/)
+  await t.say('b')
+  t.advance(121_000)
+  await t.bot.flush()
+  assert.match(t.board.written[0].content, /\*\*Option B: Abwarten: Kein Aufwand\./)
+})
+
+test('Schon gestellte Frage wird durch MS-4745 nicht neu verschickt, bekommt aber den Zusammenhang nachgetragen', async () => {
+  const t = setup()
+  ms4011Card(t)
+  const q = extractQuestion(t.board.issues[0], t.board.comments_.get('issue-4011')!, FLOW)!
+  // Before MS-4745 the free-form options were not recognised: the hash then was frage + no options.
+  assert.equal(q.hash, questionHash('Soll die Störung an STRATO gemeldet werden?', []))
+  const old = t.store.insert({
+    issue_id: 'issue-4011',
+    identifier: 'MS-4011',
+    project: 'model2star.com',
+    hash: q.hash,
+    source: 'kommentar',
+    frage: q.frage,
+    empfehlung: null,
+    optionen: [],
+    quelle: null,
+    done_after_answer: false,
+    created_at: Date.parse('2026-12-01T11:00:00Z'),
+  })!
+  t.store.update(old.id, { state: 'gesendet', sent_at: Date.parse('2026-12-01T11:00:00Z'), message_id: 42, chat_id: OWNER })
+  await ask(t)
+  assert.equal(t.tg.sent.length, 0)
+  assert.equal(t.store.inState('neu', 'gesendet', 'spaeter').length, 1)
+  const row = t.store.get(old.id)!
+  assert.equal(row.state, 'gesendet')
+  assert.equal(row.titel, 'Alarm: gatus web-medium/logopaedie-am-sennefriedhof.de')
+  assert.match(row.zusammenhang ?? '', /^Die Störung lag bei STRATO/)
+  assert.deepEqual(row.optionen, [])
+})
+
+test('Zusammenhang: „Worum es geht“ geht vor, sonst der erste Absatz; Block ganz oben ohne Feld bleibt ohne (MS-4745)', () => {
+  const agent = (content: string) => [{ author_type: 'agent', author_id: AGENT, content }]
+  const card = { title: 'Karte', description: null, status: 'blocked' }
+  assert.equal(extractQuestion(card, agent(BLOCK), FLOW)!.zusammenhang, 'Der Hermes-Bot ist aus dem Discord-Server verschwunden.')
+  const fallback = extractQuestion(card, agent('✅ Fix · Einstellungen · Schalter\n\n## Lage\n\nDer [Server](https://x.test) ist voll.\nZweite Zeile.\n\n## Entscheidung\n\n**Zu entscheiden:** Aufräumen?'), FLOW)!
+  assert.equal(fallback.zusammenhang, 'Der Server ist voll. Zweite Zeile.')
+  assert.equal(extractQuestion(card, agent('## Entscheidung\n\n**Zu entscheiden:** Aufräumen?'), FLOW)!.zusammenhang, null)
+  assert.equal(firstParagraph('```\ncode\n```\n\n**Belege**\n- echter Punkt'), '- echter Punkt')
+  assert.equal(firstParagraph(''), null)
+  const long = firstParagraph('x'.repeat(2000))!
+  assert.equal(long.length, 700)
+})
+
+test('Unbekannte Blockzeilen gehen nicht verloren, Empfehlung und „Für dich zu tun“ als Aufzählung werden keine Optionen (MS-4745)', () => {
+  const b = parseBlock('\nSoll ich das machen?\n- **Empfehlung:** ja\n- **Für dich zu tun:** freigeben\n| a | b |\n1. erster Weg\n2. zweiter Weg\n')!
+  assert.equal(b.frage, 'Soll ich das machen?')
+  assert.deepEqual(b.optionen, [])
+  assert.equal(b.weitere, '• Empfehlung: ja\n• Für dich zu tun: freigeben\n| a | b |\n1. erster Weg\n2. zweiter Weg')
+  // Strict options win: free bullets next to them are extra lines, not a second option list.
+  const s = parseBlock('**Zu entscheiden:** X?\n**Option A:** eins\n**Option B:** zwei\n- **Hinweis:** kostet nichts')!
+  assert.deepEqual(s.optionen.map((o) => o.label), ['A', 'B'])
+  assert.equal(s.weitere, '• Hinweis: kostet nichts')
+  assert.equal(parseBlock('**Zu entscheiden:** X?\n**Option A:** eins')!.weitere, null)
 })
