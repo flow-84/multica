@@ -30,6 +30,10 @@ export interface Row {
   empfehlung: string | null
   optionen: Option[]
   quelle: string | null
+  /** Card title, context and unmapped block lines (MS-4745); null on rows from before. */
+  titel: string | null
+  zusammenhang: string | null
+  weitere: string | null
   done_after_answer: boolean
   state: State
   created_at: number
@@ -110,6 +114,9 @@ const ADDED_COLUMNS = [
   ['thread_id', 'INTEGER'],
   ['confirm_chat_id', 'INTEGER'],
   ['priority', 'TEXT'],
+  ['titel', 'TEXT'],
+  ['zusammenhang', 'TEXT'],
+  ['weitere', 'TEXT'],
 ] as const
 
 type Raw = Record<string, unknown>
@@ -177,13 +184,20 @@ export class Store {
     return (this.db.prepare(`SELECT * FROM questions WHERE state IN (${marks}) ORDER BY id`).all(...states) as Raw[]).map((r) => norm(r)!)
   }
 
-  insert(q: Omit<Row, 'id' | 'state' | 'sent_at' | 'message_id' | 'chat_id' | 'thread_id' | 'snooze_until' | 'answer_kind' | 'answer_option' | 'bemerkung' | 'via' | 'answered_at' | 'last_input_at' | 'confirm_message_id' | 'confirm_chat_id' | 'commented_at' | 'posted_at' | 'next_step' | 'post_error' | 'post_alarm_at' | 'closed_reason' | 'priority'> & { priority?: string | null }): Row | null {
+  insert(
+    q: Omit<Row, 'id' | 'state' | 'sent_at' | 'message_id' | 'chat_id' | 'thread_id' | 'snooze_until' | 'answer_kind' | 'answer_option' | 'bemerkung' | 'via' | 'answered_at' | 'last_input_at' | 'confirm_message_id' | 'confirm_chat_id' | 'commented_at' | 'posted_at' | 'next_step' | 'post_error' | 'post_alarm_at' | 'closed_reason' | 'priority' | 'titel' | 'zusammenhang' | 'weitere'> & {
+      priority?: string | null
+      titel?: string | null
+      zusammenhang?: string | null
+      weitere?: string | null
+    },
+  ): Row | null {
     const r = this.db
       .prepare(
-        `INSERT INTO questions (issue_id, identifier, project, hash, source, frage, empfehlung, optionen, quelle, done_after_answer, created_at, priority)
-         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?) ON CONFLICT (issue_id, hash) DO NOTHING`,
+        `INSERT INTO questions (issue_id, identifier, project, hash, source, frage, empfehlung, optionen, quelle, done_after_answer, created_at, priority, titel, zusammenhang, weitere)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?) ON CONFLICT (issue_id, hash) DO NOTHING`,
       )
-      .run(q.issue_id, q.identifier, q.project, q.hash, q.source, q.frage, q.empfehlung, JSON.stringify(q.optionen), q.quelle, q.done_after_answer ? 1 : 0, q.created_at, q.priority ?? null)
+      .run(q.issue_id, q.identifier, q.project, q.hash, q.source, q.frage, q.empfehlung, JSON.stringify(q.optionen), q.quelle, q.done_after_answer ? 1 : 0, q.created_at, q.priority ?? null, q.titel ?? null, q.zusammenhang ?? null, q.weitere ?? null)
     return r.changes ? this.get(Number(r.lastInsertRowid)) : null
   }
 
