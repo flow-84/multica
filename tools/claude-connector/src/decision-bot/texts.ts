@@ -27,6 +27,10 @@ export type Via = 'knopf' | 'text'
 export interface AskedQuestion {
   identifier: string
   project: string | null
+  /** Card title; null on questions stored before MS-4745. */
+  titel?: string | null
+  zusammenhang?: string | null
+  weitere?: string | null
   frage: string
   empfehlung: string | null
   optionen: Option[]
@@ -84,9 +88,14 @@ export function header(q: Pick<AskedQuestion, 'identifier' | 'project'>): string
 
 /** The question message (plain text, no parse mode); `hint` = how to answer (not on a finished question). */
 export function questionText(q: AskedQuestion, hint = true): string {
-  const lines = [header(q), '', q.frage]
+  // Title and context come first: without them fl0w cannot tell what the question is about (MS-4745).
+  const lines = [header(q)]
+  if (q.titel) lines.push(`Karte: ${q.titel}`)
+  if (q.zusammenhang) lines.push('', `Worum es geht: ${q.zusammenhang}`)
+  lines.push('', q.frage)
   if (q.empfehlung) lines.push('', `Empfehlung: ${q.empfehlung}`)
   if (q.optionen.length) lines.push('', ...q.optionen.map((o) => `${o.label} ${o.text}`))
+  if (q.weitere) lines.push('', q.weitere)
   if (q.quelle) lines.push('', `Gefragt von: ${q.quelle}`)
   const letters = q.optionen.map((o) => o.code).join(', ')
   if (hint) lines.push('', `Antwort per Knopf oder als Text (ja, nein${letters ? `, ${letters}` : ''} oder ein Satz).`)

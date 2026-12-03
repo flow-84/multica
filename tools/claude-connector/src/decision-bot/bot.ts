@@ -86,7 +86,17 @@ const QUESTION_TOPICS: readonly Topic[] = ['offen', 'dringend', 'spaeter']
 const TOPIC_COLORS: Record<Topic, number> = { offen: 7322096, dringend: 16478047, spaeter: 16766590, beantwortet: 9367192, status: 13338331 }
 const URGENT = new Set(['urgent', 'high'])
 
-const asked = (r: Row): AskedQuestion => ({ identifier: r.identifier, project: r.project, frage: r.frage, empfehlung: r.empfehlung, optionen: r.optionen, quelle: r.quelle })
+const asked = (r: Row): AskedQuestion => ({
+  identifier: r.identifier,
+  project: r.project,
+  titel: r.titel,
+  zusammenhang: r.zusammenhang,
+  weitere: r.weitere,
+  frage: r.frage,
+  empfehlung: r.empfehlung,
+  optionen: r.optionen,
+  quelle: r.quelle,
+})
 const answerOf = (r: Row): Answer => ({ kind: r.answer_kind ?? 'bemerkung', option: r.answer_option, bemerkung: r.bemerkung })
 const errText = (err: unknown) => ((err as Error)?.message ?? String(err)).slice(0, 300)
 /** Topic of an incoming message; outside forum topics Telegram's thread id means a reply chain, not a target. */
@@ -288,6 +298,10 @@ export class DecisionBot {
         if (!hit.q || r.hash !== hit.q.hash) {
           await this.close(r, hit.q ? 'die Karte fragt inzwischen etwas anderes' : 'in Multica beantwortet oder nicht mehr gefragt')
           closed++
+        } else if (r.titel === null) {
+          // Asked before MS-4745: same hash, so not asked again; the next post of it carries the context.
+          // Options stay as they were, so the buttons of the message already sent keep matching.
+          this.d.store.update(r.id, { titel: i.title, zusammenhang: hit.q.zusammenhang, weitere: hit.q.weitere })
         }
       }
       if (!hit.q || rows.some((r) => r.source === 'extern')) continue
@@ -304,6 +318,9 @@ export class DecisionBot {
         done_after_answer: hit.q.doneAfterAnswer,
         created_at: this.now,
         priority: i.priority,
+        titel: i.title,
+        zusammenhang: hit.q.zusammenhang,
+        weitere: hit.q.weitere,
       })
       if (row) {
         added++
@@ -333,6 +350,7 @@ export class DecisionBot {
       done_after_answer: false,
       created_at: this.now,
       priority: i.priority,
+      titel: i.title,
     })
     if (row) {
       // One open question per card: the outside question replaces what the scan found.
