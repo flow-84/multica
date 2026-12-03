@@ -2,6 +2,9 @@
 // getUpdates, so nothing on this Mac has to be reachable from outside.
 import type { Button } from './texts.ts'
 
+/** Telegram rejects message texts over 4096 characters; cut instead of losing the whole message. */
+export const fit = (text: string) => (text.length > 4096 ? `${text.slice(0, 4095)}…` : text)
+
 export class TelegramError extends Error {
   readonly code: number
   constructor(code: number, message: string) {
@@ -85,7 +88,7 @@ export class TelegramApi implements Tg {
   }
 
   async send(to: Target, text: string, keyboard?: Keyboard, forceReply = false): Promise<number> {
-    const body: Record<string, unknown> = { chat_id: to.chat, text, link_preview_options: { is_disabled: true } }
+    const body: Record<string, unknown> = { chat_id: to.chat, text: fit(text), link_preview_options: { is_disabled: true } }
     if (to.thread) body.message_thread_id = to.thread
     if (forceReply) body.reply_markup = { force_reply: true, input_field_placeholder: 'Bemerkung' }
     else if (keyboard?.length) body.reply_markup = { inline_keyboard: keyboard }
@@ -98,7 +101,7 @@ export class TelegramApi implements Tg {
       await this.call('editMessageText', {
         chat_id: chatId,
         message_id: messageId,
-        text,
+        text: fit(text),
         link_preview_options: { is_disabled: true },
         reply_markup: { inline_keyboard: keyboard ?? [] },
       })

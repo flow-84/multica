@@ -82,6 +82,9 @@ export function answerHead(q: Pick<AskedQuestion, 'optionen'>, a: Pick<Answer, '
   return o ? `${named}: ${o.text}` : named
 }
 
+const MAX_QUESTION = 3400
+const short = (s: string, n: number) => (s.length > n ? `${s.slice(0, n - 1).trimEnd()}…` : s)
+
 export function header(q: Pick<AskedQuestion, 'identifier' | 'project'>): string {
   return `Entscheidung für ${q.identifier}${q.project ? ` (${q.project})` : ''}`
 }
@@ -97,14 +100,13 @@ export function questionText(q: AskedQuestion, hint = true): string {
   if (q.optionen.length) lines.push('', ...q.optionen.map((o) => `${o.label} ${o.text}`))
   if (q.weitere) lines.push('', q.weitere)
   if (q.quelle) lines.push('', `Gefragt von: ${q.quelle}`)
+  // Capped below Telegram's 4096 so the lines callers append (answer, next step) still fit; the hint stays.
+  const body = short(lines.join('\n'), MAX_QUESTION)
   const letters = q.optionen.map((o) => o.code).join(', ')
-  if (hint) lines.push('', `Antwort per Knopf oder als Text (ja, nein${letters ? `, ${letters}` : ''} oder ein Satz).`)
-  return lines.join('\n').slice(0, 4000)
+  return hint ? `${body}\n\nAntwort per Knopf oder als Text (ja, nein${letters ? `, ${letters}` : ''} oder ein Satz).` : body
 }
 
 export type Button = { text: string; callback_data: string } | { text: string; url: string }
-
-const short = (s: string, n: number) => (s.length > n ? `${s.slice(0, n - 1).trimEnd()}…` : s)
 
 export function questionKeyboard(id: number, q: Pick<AskedQuestion, 'optionen'>, link: string): Button[][] {
   const rows: Button[][] = [
