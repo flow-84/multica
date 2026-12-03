@@ -12,7 +12,8 @@ import { DatabaseSync } from 'node:sqlite'
 import { mkdtempSync, readFileSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { parseTextAnswer, tomorrowNine } from '../src/decision-bot/texts.ts'
+import { answerLine, parseTextAnswer, questionText, tomorrowNine } from '../src/decision-bot/texts.ts'
+import { fit } from '../src/decision-bot/telegram.ts'
 
 const FLOW = '46ece536-d531-4ef9-a493-be97b0118e06'
 const OWNER = 111222333
@@ -1011,4 +1012,27 @@ test('Unbekannte Blockzeilen gehen nicht verloren, Empfehlung und „Für dich z
   assert.deepEqual(s.optionen.map((o) => o.label), ['A', 'B'])
   assert.equal(s.weitere, '• Hinweis: kostet nichts')
   assert.equal(parseBlock('**Zu entscheiden:** X?\n**Option A:** eins')!.weitere, null)
+})
+
+test('Frage mit allen Feldern am Maximum passt samt Antwortzeile in eine Telegram-Nachricht (MS-4745)', () => {
+  const optionen = ['a', 'b', 'c', 'd', 'e'].map((code) => ({ code, label: code.toUpperCase(), text: 'o'.repeat(300) }))
+  const q = {
+    identifier: 'MS-1',
+    project: 'model2star.com',
+    titel: 't'.repeat(250),
+    zusammenhang: 'z'.repeat(700),
+    weitere: 'w'.repeat(900),
+    frage: 'f'.repeat(700),
+    empfehlung: 'e'.repeat(500),
+    optionen,
+    quelle: 'q'.repeat(100),
+  }
+  const ask = questionText(q)
+  assert.ok(ask.length <= 4096, `Frage hat ${ask.length} Zeichen`)
+  assert.match(ask, /\n\nAntwort per Knopf oder als Text \(ja, nein, a, b, c, d, e oder ein Satz\)\.$/)
+  // What the bot sends after an answer: the question plus the answer line (bot.ts, answer and retire).
+  const edited = `${questionText(q)}\n\nAntwort 03.12.2026, 16:00: ${answerLine(q, { kind: 'option', option: 'e', bemerkung: null })}`
+  assert.ok(edited.length <= 4096, `Bearbeitete Nachricht hat ${edited.length} Zeichen`)
+  assert.equal(fit('x'.repeat(5000)).length, 4096)
+  assert.equal(fit('kurz'), 'kurz')
 })
