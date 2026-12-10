@@ -14,7 +14,7 @@
 // deleted from Offen/Dringend, so only open ones stay there. When the group cannot be reached the
 // private chat takes over, and the questions move into the group once it works again.
 import type { Comment, Issue, Project } from '../multica.ts'
-import { INACTIVE_PROJECT_STATUSES, OPEN_STATUSES, extractQuestion, externalQuestion, isCandidate, type Question } from './detect.ts'
+import { INACTIVE_PROJECT_STATUSES, OPEN_STATUSES, extractQuestion, externalQuestion, isCandidate, overtakenBy, type Question } from './detect.ts'
 import { DEFAULT_ROUTING, readRouting, type Routing } from './routing.ts'
 import { ACTIVE, type Row, type Store } from './store.ts'
 import type { Keyboard, Target, Tg, TgMessage, TgUpdate } from './telegram.ts'
@@ -107,6 +107,8 @@ export class DecisionBot {
   private readonly d: Required<BotDeps>
   /** Last evaluation per card, keyed by its last activity, so unchanged cards are not re-read. */
   private readonly cache = new Map<string, { activity: string; q: Question | null }>()
+  /** Row id of an outside question -> card activity its comments were last checked at. */
+  private readonly externSeen = new Map<number, string>()
   /** After a refused send (e.g. fl0w has not pressed Start yet) the next try waits a little. */
   private sendPausedUntil = 0
   /** Since when sending to fl0w fails without a break, and why (for the alarm in main). */
@@ -271,12 +273,18 @@ export class DecisionBot {
     // Questions of cards that left the open statuses or sit in a paused project.
     for (const r of this.d.store.inState(...ACTIVE)) {
       const i = byId.get(r.issue_id)
-      if (i && active(i)) continue
-      if (!i && r.source === 'extern') {
-        // An outside question may target a card in progress; only a closed card ends it.
-        const cur = await b.getIssue(r.issue_id).catch(() => null)
-        if (cur && !['done', 'cancelled'].includes(cur.status) && (!cur.project_id || !INACTIVE_PROJECT_STATUSES.has(projects.get(cur.project_id)?.status ?? ''))) continue
-      }
+      if (r.source === 'extern') {
+        // An outside question may target a card in progress; a closed card ends it, and so does a
+        // later agent comment that no longer asks fl0w anything (MS-4995).
+        const cur = i ?? (await b.getIssue(r.issue_id).catch(() => null))
+        if (cur && !['done', 'cancelled'].includes(cur.status) && active(cur)) {
+          if (await this.overtaken(b, r, cur)) {
+            await this.close(r, 'ein späterer Kommentar des Agenten fragt nichts mehr')
+            closed++
+          }
+          continue
+        }
+      } else if (i && active(i)) continue
       await this.close(r, i ? 'das Projekt ist pausiert' : 'die Karte ist nicht mehr offen')
       closed++
     }
@@ -359,6 +367,28 @@ export class DecisionBot {
       }
     }
     return { added: !!row, identifier: i.identifier }
+  }
+
+  /** Comments are read again only when the card's activity changed since the last look. */
+  private async overtaken(b: Board, r: Row, i: Issue): Promise<boolean> {
+    const activity = (i as Issue & { last_activity_at?: string }).last_activity_at ?? i.updated_at
+    if (this.externSeen.get(r.id) === activity) return false
+    const comments = await b.comments(i.id)
+    this.externSeen.set(r.id, activity)
+    // created_at, not sent_at: sent_at moves forward whenever the message is posted anew.
+    return overtakenBy(comments, r.created_at)
+  }
+
+  /** The agent withdraws its outside questions on a card, e.g. once the work is done (MS-4995). */
+  async withdraw(ref: string): Promise<{ identifier: string; closed: number }> {
+    const i = await this.d.board().getIssue(ref)
+    let closed = 0
+    for (const r of this.d.store.inState(...ACTIVE)) {
+      if (r.issue_id !== i.id || r.source !== 'extern') continue
+      await this.close(r, 'vom Agenten zurückgezogen, die Frage ist überholt')
+      closed++
+    }
+    return { identifier: i.identifier, closed }
   }
 
   private async close(r: Row, reason: string): Promise<void> {
