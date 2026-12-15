@@ -1310,6 +1310,41 @@ func TestPrepareLocalWorktreePrunesSnapshotsOfDeletedBranches(t *testing.T) {
 	}
 }
 
+// The sweep runs on every prepare, so its cost must not grow with the number of
+// tasks the repository has ever seen. One git process per record ate the whole
+// prepare budget on a repo with 568 of them (MS-5162).
+func TestPruneOrphanedStateRefsDoesNotProbeEachBranch(t *testing.T) {
+	repo := newTestRepo(t)
+	const live = 40
+	for i := range live {
+		branch := fmt.Sprintf("agent/j/ms-%d", i)
+		gitRun(t, repo, "branch", branch)
+		gitRun(t, repo, "update-ref", userStateRef(branch), "HEAD")
+	}
+	gitRun(t, repo, "update-ref", userStateRef("agent/j/gone"), "HEAD")
+
+	trace := filepath.Join(t.TempDir(), "trace")
+	t.Setenv("GIT_TRACE2_EVENT", trace)
+	pruneOrphanedStateRefs(repo, worktreeTestLogger())
+	os.Unsetenv("GIT_TRACE2_EVENT")
+
+	events, err := os.ReadFile(trace)
+	if err != nil {
+		t.Fatalf("read git trace: %v", err)
+	}
+	// One listing, plus a re-check and a delete for the single orphan.
+	if got := strings.Count(string(events), `"event":"start"`); got == 0 || got > 5 {
+		t.Errorf("sweep over %d live records started %d git processes, want 1 to 5", live, got)
+	}
+	left := strings.Fields(gitRun(t, repo, "for-each-ref", "--format=%(refname)", localStateRefPrefix))
+	if len(left) != live {
+		t.Errorf("%d records left, want the %d whose branch exists", len(left), live)
+	}
+	if _, err := gitTry(t, repo, "rev-parse", "--verify", userStateRef("agent/j/gone")); err == nil {
+		t.Error("the record of a deleted branch was left behind")
+	}
+}
+
 // The snapshot is the user's directory, not the daemon's view of it: a sidecar
 // left in their tree by a concurrent in_place task must never reach the branch.
 func TestCaptureUserSnapshotExcludesMulticaSidecars(t *testing.T) {

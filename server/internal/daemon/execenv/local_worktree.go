@@ -1631,25 +1631,38 @@ func dropBranch(gitRoot, branch string, logger *slog.Logger) {
 // Best-effort and non-fatal: this is housekeeping in the user's repository, not
 // a precondition for the task.
 func pruneOrphanedStateRefs(gitRoot string, logger *slog.Logger) {
-	out, err := runGitTrimmed(gitRoot, "for-each-ref", "--format=%(refname)", localStateRefPrefix)
+	const branchRefPrefix = "refs/heads/"
+	// One listing for both namespaces. Probing each branch with its own git
+	// process made every prepare pay for every past task in the repository:
+	// with ~570 records that took 28s on an idle host and the whole 5-minute
+	// prepare budget on a busy one (MS-5162).
+	out, err := runGitTrimmed(gitRoot, "for-each-ref", "--format=%(refname)", localStateRefPrefix, branchRefPrefix)
 	if err != nil {
 		if logger != nil {
 			logger.Debug("execenv: could not list local-directory snapshots", "git_root", gitRoot, "error", err)
 		}
 		return
 	}
+	heads := make(map[string]struct{})
+	var recorded []string
 	for _, ref := range strings.Split(out, "\n") {
 		ref = strings.TrimSpace(ref)
-		if ref == "" {
+		if branch, ok := strings.CutPrefix(ref, branchRefPrefix); ok {
+			heads[branch] = struct{}{}
+		} else if branch, ok := strings.CutPrefix(ref, localStateRefPrefix); ok {
+			recorded = append(recorded, branch)
+		}
+	}
+	for _, branch := range recorded {
+		if _, ok := heads[branch]; ok {
 			continue
 		}
-		branch := strings.TrimPrefix(ref, localStateRefPrefix)
-		if branch == ref {
+		// Ask again right before deleting: the user can create the branch
+		// after the listing, and the repository lock does not cover them.
+		if _, headErr := runGit(gitRoot, "show-ref", "--verify", "--quiet", branchRefPrefix+branch); headErr == nil {
 			continue
 		}
-		if _, headErr := runGit(gitRoot, "show-ref", "--verify", "--quiet", "refs/heads/"+branch); headErr == nil {
-			continue
-		}
+		ref := userStateRef(branch)
 		if out, delErr := runGit(gitRoot, "update-ref", "-d", ref); delErr != nil {
 			if logger != nil {
 				logger.Warn("execenv: could not drop the snapshot of a deleted task branch (non-fatal)",
