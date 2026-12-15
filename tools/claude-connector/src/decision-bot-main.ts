@@ -5,6 +5,10 @@
 //   node src/decision-bot-main.ts                       service (long polling, scan every 2 min)
 //   node src/decision-bot-main.ts frage <Karte> "<Frage>" [--option "<Text>"]... [--empfehlung "<Text>"] [--quelle "<Wer fragt>"]
 //       hands a question to the running bot. Exit 0 = the bot takes it, 4 = bot not live (caller keeps its own way).
+//   node src/decision-bot-main.ts zurueckziehen <Karte>
+//       closes the outside questions of the card once they are overtaken; the Telegram message goes away
+//       (group) or shows "Erledigt" (private chat). The scan also closes them by itself after a later
+//       agent comment that no longer asks fl0w anything (MS-4995).
 //   node src/decision-bot-main.ts status                live, token, open questions, target
 //   node src/decision-bot-main.ts ziel [--chat <id>] [--thema <id>] [--nach-antwort behalten|loeschen|verschieben]
 //                                      [--beantwortet-chat <id>] [--beantwortet-thema <id>] | [--privat]
@@ -232,6 +236,15 @@ async function main(): Promise<void> {
     const store = openStore()
     const r = await makeBot(null, store).addExternal(karte, frage, flag(args, 'option'), flag(args, 'empfehlung')[0] ?? null, flag(args, 'quelle')[0] ?? null)
     console.log(r.added ? `Frage für ${r.identifier} übernommen, sie geht binnen einer Minute an fl0w (@multicafl0wbot).` : `Dieselbe Frage für ${r.identifier} gab es schon, nicht erneut gestellt.`)
+    return
+  }
+  if (cmd === 'zurueckziehen') {
+    const [karte] = args
+    if (!karte) throw new Error('Aufruf: zurueckziehen <Karte>')
+    const store = openStore()
+    const token = readBotToken()
+    const r = await makeBot(token ? new TelegramApi(token, telegramUrl) : null, store).withdraw(karte)
+    console.log(r.closed ? `${r.closed} Frage(n) zu ${r.identifier} zurückgezogen.` : `Zu ${r.identifier} war keine Frage offen.`)
     return
   }
   throw new Error(`unbekannter Befehl ${cmd}`)

@@ -64,6 +64,25 @@ export function isFromFlow(c: Pick<Comment, 'author_type' | 'author_id'>, flowUs
   return c.author_type === 'member' && c.author_id === flowUserId
 }
 
+/** Shorter agent comments are run errors ("You've hit your 5-hour limit ..."), not a result. */
+const MIN_RESULT_LEN = 120
+const ASKS_RE = /F(?:ü|ue)r dich zu tun/i
+
+/** Does this comment still put something to fl0w (a decision block, a "Frage:" line, "Für dich zu tun")? */
+export function asksFlow(content: string): boolean {
+  return BLOCK_RE.test(content) || FRAGE_LINE_RE.test(content) || ASKS_RE.test(content)
+}
+
+/**
+ * MS-4995: an outside question is overtaken once the latest agent result comment after it was
+ * asked no longer asks fl0w anything. Run errors (short agent lines) do not count.
+ */
+export function overtakenBy(comments: Pick<Comment, 'author_type' | 'content' | 'created_at'>[], askedAt: number): boolean {
+  const later = comments.filter((c) => c.author_type === 'agent' && Date.parse(c.created_at) > askedAt && c.content.trim().length >= MIN_RESULT_LEN)
+  const last = later.sort((a, b) => Date.parse(a.created_at) - Date.parse(b.created_at)).at(-1)
+  return !!last && !asksFlow(last.content)
+}
+
 export function questionHash(frage: string, optionen: Option[]): string {
   return createHash('sha256')
     .update(JSON.stringify([clean(frage).toLowerCase(), optionen.map((o) => o.code + clean(o.text).toLowerCase())]))

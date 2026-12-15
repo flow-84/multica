@@ -1036,3 +1036,95 @@ test('Frage mit allen Feldern am Maximum passt samt Antwortzeile in eine Telegra
   assert.equal(fit('x'.repeat(5000)).length, 4096)
   assert.equal(fit('kurz'), 'kurz')
 })
+
+// MS-4995: MS-4864 asked on 07.12. for a Telegram bot and a Bluesky account; both were done the
+// same afternoon, but the card stays in_progress until 27.12., so the question stood open for days.
+const SALTY_DONE = `Der Telegram-Bot @saltyjackbot ist live, und der Builder startet jetzt Teaser-Cache, eigenen Kanal und Community von saltyJack.
+
+- **Fertig:** Fanvue-Autopost, Blog, Alarm, Bluesky, Telegram-Bot.
+
+Kein Commit, kein Deploy nötig, weil in diesem Lauf nur der Stand der Kette geprüft wurde.`
+
+function agentComment(n: number, content: string, at: string): Comment {
+  return { id: `a${n}`, author_type: 'agent', author_id: AGENT, content, created_at: at }
+}
+
+function touch(i: Issue, at: string) {
+  ;(i as Issue & { last_activity_at?: string }).last_activity_at = at
+}
+
+async function externOnInProgress(t: ReturnType<typeof setup>) {
+  const card = issue(4864, { title: 'saltyJack Kanäle', status: 'in_progress', assignee_type: 'agent', assignee_id: AGENT })
+  t.board.issues.push(card)
+  await t.bot.addExternal('MS-4864', 'Für saltyJack fehlen ein Telegram-Bot und ein Bluesky-Konto. Legst du beide an?', ['Ja, lege ich an', 'Nein'], 'Option A', 'fl0w-entscheiden')
+  await ask(t)
+  return card
+}
+
+test('Agenten-Frage auf einer Karte in Arbeit schließt nach späterem Agenten-Kommentar ohne Frage, Telegram zeigt „Erledigt“ (MS-4995)', async () => {
+  const t = setup()
+  const card = await externOnInProgress(t)
+  const msg = t.tg.sent.find((s) => s.text.includes('saltyJack'))!
+  assert.equal(t.store.get(1)!.state, 'gesendet')
+  // Still open while nothing happened on the card.
+  await ask(t)
+  assert.equal(t.store.get(1)!.state, 'gesendet')
+
+  t.advance(3 * 3600_000)
+  t.board.comments_.set(card.id, [agentComment(1, SALTY_DONE, '2026-11-25T17:00:00Z')])
+  touch(card, '2026-11-25T17:00:00Z')
+  const r = await t.bot.scan()
+  assert.equal(r.closed, 1)
+  const row = t.store.get(1)!
+  assert.equal(row.state, 'erledigt')
+  assert.match(row.closed_reason!, /späterer Kommentar des Agenten/)
+  const edit = t.tg.lastEdit(msg.id)!
+  assert.match(edit.text, /Erledigt, ein späterer Kommentar des Agenten fragt nichts mehr/)
+  assert.equal(edit.keyboard, null)
+  // A button pressed on the old message answers "schon erledigt", nothing goes to the card.
+  assert.equal(t.board.written.length, 0)
+})
+
+test('Agenten-Frage bleibt offen: Folgekommentar mit Entscheidungsblock, „Für dich zu tun“, Laufabbruch oder Kommentar von vorher (MS-4995)', async () => {
+  const t = setup()
+  const card = await externOnInProgress(t)
+  const cases = [
+    agentComment(1, SALTY_DONE, '2026-11-25T13:00:00Z'), // before the question was asked
+    agentComment(2, `Die Frage liegt dir per Telegram vor, bis dahin ändere ich nichts.\n\n${BLOCK}`, '2026-11-25T14:05:00Z'),
+    agentComment(3, `${SALTY_DONE}\n\n## Für dich zu tun\n\nBot bei BotFather anlegen und hochladen.`, '2026-11-25T15:00:00Z'),
+    agentComment(4, "You've hit your 5-hour limit · resets 2:10pm (Europe/Athens)", '2026-11-25T16:00:00Z'),
+  ]
+  for (const [n, c] of cases.entries()) {
+    t.board.comments_.set(card.id, cases.slice(0, n + 1))
+    touch(card, c.created_at)
+    await t.bot.scan()
+    assert.equal(t.store.get(1)!.state, 'gesendet', `Fall ${n + 1}`)
+  }
+  // A question of an agent on a card that is neither in Multica's open statuses nor done stays as well.
+  assert.equal(card.status, 'in_progress')
+})
+
+test('Gruppe: überholte Agenten-Frage verschwindet aus Offen (MS-4995)', async () => {
+  const t = groupSetup()
+  const card = await externOnInProgress(t)
+  const msg = t.tg.inTopic('Offen').find((s) => s.text.includes('saltyJack'))!
+  t.board.comments_.set(card.id, [agentComment(1, SALTY_DONE, '2026-11-25T14:30:00Z')])
+  touch(card, '2026-11-25T14:30:00Z')
+  await ask(t)
+  assert.equal(t.store.get(1)!.state, 'erledigt')
+  assert.ok(t.tg.deleted.some((d) => d.id === msg.id))
+})
+
+test('zurueckziehen: Agent schließt seine Frage selbst, Telegram zeigt „Erledigt“, erkannte Fragen bleiben (MS-4995)', async () => {
+  const t = setup()
+  await externOnInProgress(t)
+  t.board.issues.push(issue(1, { title: 'Entscheidung: X', description: 'Frage: Machen wir das?' }))
+  await ask(t)
+  const msg = t.tg.sent.find((s) => s.text.includes('saltyJack'))!
+  const r = await t.bot.withdraw('MS-4864')
+  assert.deepEqual(r, { identifier: 'MS-4864', closed: 1 })
+  assert.equal(t.store.get(1)!.state, 'erledigt')
+  assert.match(t.tg.lastEdit(msg.id)!.text, /Erledigt, vom Agenten zurückgezogen/)
+  assert.deepEqual(await t.bot.withdraw('MS-4864'), { identifier: 'MS-4864', closed: 0 })
+  assert.deepEqual(await t.bot.withdraw('MS-1'), { identifier: 'MS-1', closed: 0 })
+})
