@@ -36,6 +36,28 @@ afterEach(() => {
 
 describe("useProjectViewStore", () => {
 
+  it("selecting 'activity' sorts newest first and persists across reopen", async () => {
+    setCurrentWorkspace("acme", "ws_a");
+    await flush();
+    useProjectViewStore.getState().setSortField("activity");
+
+    expect(useProjectViewStore.getState().sortField).toBe("activity");
+    expect(useProjectViewStore.getState().sortDirection).toBe("desc");
+    const parsed = JSON.parse(localStorage.getItem("multica_projects_view:acme") as string);
+    expect(parsed.state.sortField).toBe("activity");
+    expect(parsed.state.sortDirection).toBe("desc");
+
+    useProjectViewStore.setState({ sortField: "created", sortDirection: "asc" });
+    localStorage.setItem("multica_projects_view:acme", JSON.stringify(parsed));
+    setCurrentWorkspace(null, null);
+    await flush();
+    setCurrentWorkspace("acme", "ws_a");
+    await flush();
+    await flush();
+    expect(useProjectViewStore.getState().sortField).toBe("activity");
+    expect(useProjectViewStore.getState().sortDirection).toBe("desc");
+  });
+
   it("partialize persists view prefs (no actions) under the workspace-namespaced key", async () => {
     setCurrentWorkspace("acme", "ws_a");
     await flush();

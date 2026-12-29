@@ -25,6 +25,7 @@
     "progress": "進捗",
     "lead": "リード",
     "created": "作成日",
+    "activity": "最終アクティブ",
     "issues": "タスク数"
   },
   "status": {
