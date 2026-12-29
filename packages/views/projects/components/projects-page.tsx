@@ -684,7 +684,14 @@ const STATUS_VALUES: ProjectStatus[] = [
 ];
 const PRIORITY_VALUES: ProjectPriority[] = ["urgent", "high", "medium", "low", "none"];
 const COLUMN_KEYS: ProjectColumnKey[] = ["priority", "progress", "lead", "issues", "created"];
-const SORT_FIELDS: ProjectSortField[] = ["name", "priority", "status", "progress", "created"];
+const SORT_FIELDS: ProjectSortField[] = [
+  "name",
+  "priority",
+  "status",
+  "progress",
+  "created",
+  "activity",
+];
 
 function countActiveFilters(f: ProjectListFilters): number {
   let c = 0;
@@ -899,6 +906,15 @@ export function ProjectsPage() {
       if (sortField === "progress") {
         return (progressOf(a) - progressOf(b)) * dir || a.title.localeCompare(b.title);
       }
+      if (sortField === "activity") {
+        // updated_at advances with the project and with activity on its
+        // issues (create, status change, comment); see
+        // selfhost-patches/project-last-activity.sql.
+        return (
+          (Date.parse(a.updated_at) - Date.parse(b.updated_at)) * dir ||
+          a.title.localeCompare(b.title)
+        );
+      }
       return (Date.parse(a.created_at) - Date.parse(b.created_at)) * dir;
     });
     return sorted;
@@ -919,7 +935,9 @@ export function ProjectsPage() {
           ? t(($) => $.table.status)
           : f === "progress"
             ? t(($) => $.table.progress)
-            : t(($) => $.table.created);
+            : f === "activity"
+              ? t(($) => $.table.activity)
+              : t(($) => $.table.created);
   const columnLabel = (k: ProjectColumnKey) =>
     k === "priority"
       ? t(($) => $.table.priority)

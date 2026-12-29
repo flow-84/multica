@@ -2,6 +2,7 @@ import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { QueryClient, hashKey } from "@tanstack/react-query";
 import {
   applyIssueChange,
+  invalidateIssueDerivatives,
   invalidateLastActivitySortedIssueLists,
   invalidateUpdatedAtSortedIssueLists,
   rollbackIssueChange,
@@ -10,6 +11,7 @@ import {
 import { issueChangedDims } from "./surface/membership";
 import { issueKeys, type IssueSortParam } from "./queries";
 import { inboxKeys } from "../inbox/queries";
+import { projectKeys } from "../projects/queries";
 import type {
   InboxItem,
   Issue,
@@ -775,5 +777,20 @@ describe("invalidateLastActivitySortedIssueLists", () => {
     expect(qc.getQueryState(wsUpdatedKey)?.isInvalidated).toBe(false);
     expect(qc.getQueryState(wsKey)?.isInvalidated).toBe(false);
     qc.clear();
+  });
+});
+
+describe("invalidateIssueDerivatives project list", () => {
+  it("marks the project list stale on any issue edit without refetching it", () => {
+    const qc = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    qc.setQueryData(projectKeys.list(WS_ID), { projects: [], total: 0 });
+    qc.setQueryData(projectKeys.detail(WS_ID, "p1"), { id: "p1" });
+
+    invalidateIssueDerivatives(qc, WS_ID, { statusOrProjectChanged: false });
+
+    // "Last active" sort reads project.updated_at, which issue activity
+    // advances server-side; the projects page must refetch on mount.
+    expect(qc.getQueryState(projectKeys.list(WS_ID))?.isInvalidated).toBe(true);
+    expect(qc.getQueryState(projectKeys.detail(WS_ID, "p1"))?.isInvalidated).toBe(false);
   });
 });

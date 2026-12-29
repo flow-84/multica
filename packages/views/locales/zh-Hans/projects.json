@@ -25,6 +25,7 @@
     "progress": "进度",
     "lead": "负责人",
     "created": "创建时间",
+    "activity": "最近活跃",
     "issues": "任务数"
   },
   "status": {

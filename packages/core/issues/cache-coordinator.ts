@@ -619,6 +619,11 @@ export function invalidateIssueDerivatives(
   qc.invalidateQueries({ queryKey: issueKeys.projectGanttAll(wsId) });
   if (opts.statusOrProjectChanged) {
     qc.invalidateQueries({ queryKey: projectKeys.all(wsId) });
+  } else {
+    // Any issue edit can advance its project's "last active" time. Mark the
+    // project list stale without refetching its many always-mounted pickers;
+    // the projects page refetches when it mounts.
+    qc.invalidateQueries({ queryKey: projectKeys.list(wsId), refetchType: "none" });
   }
 }
 

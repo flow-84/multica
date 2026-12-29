@@ -342,3 +342,29 @@ describe("ProjectsPage compact row navigation", () => {
     open.mockRestore();
   });
 });
+
+describe("ProjectsPage last-active sort", () => {
+  it("lists the project with the newest activity first", () => {
+    mocks.projects = [
+      { ...PROJECT, id: "p-old", title: "Quiet project", updated_at: "2026-06-01T00:00:00Z" },
+      {
+        ...PROJECT,
+        id: "p-new",
+        title: "Privat: Suchen und Verkaufen",
+        created_at: "2025-01-01T00:00:00Z",
+        updated_at: "2026-12-29T18:00:00Z",
+      },
+      { ...PROJECT, id: "p-mid", title: "Middle project", updated_at: "2026-09-01T00:00:00Z" },
+    ];
+    mocks.projectViewState.sortField = "activity";
+    mocks.projectViewState.sortDirection = "desc";
+    renderProjects();
+
+    const titles = ["Quiet project", "Privat: Suchen und Verkaufen", "Middle project"];
+    const order = screen
+      .getAllByRole("row")
+      .map((row) => titles.find((title) => within(row).queryByText(title)))
+      .filter(Boolean);
+    expect(order).toEqual(["Privat: Suchen und Verkaufen", "Middle project", "Quiet project"]);
+  });
+});

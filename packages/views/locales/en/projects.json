@@ -26,6 +26,7 @@
     "progress": "Progress",
     "lead": "Lead",
     "created": "Created",
+    "activity": "Last active",
     "issues": "Issues"
   },
   "status": {

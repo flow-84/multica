@@ -12,7 +12,13 @@ import { defaultStorage } from "../../platform/storage";
 // lifecycle better expressed as a filter). Search stays session-local.
 export type ProjectViewMode = "compact" | "comfortable";
 
-export type ProjectSortField = "name" | "priority" | "status" | "progress" | "created";
+export type ProjectSortField =
+  | "name"
+  | "priority"
+  | "status"
+  | "progress"
+  | "created"
+  | "activity";
 
 export type ProjectSortDirection = "asc" | "desc";
 
@@ -25,6 +31,7 @@ export const PROJECT_SORT_DEFAULT_DIRECTION: Record<
   status: "asc",
   progress: "desc",
   created: "desc",
+  activity: "desc",
 };
 
 /** Multi-select filters. Empty array per dimension = inactive. */
