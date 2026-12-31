@@ -8,6 +8,7 @@
 //   - or it is blocked and its latest comment is an agent's "## Entscheidung" block
 //     (the workspace-wide format agents use when they stop for a decision).
 // When the latest comment comes from fl0w the ball is with the agent: nothing is asked.
+// Comments that scripts write under fl0w's account do not count as fl0w's (MS-5737).
 import { createHash } from 'node:crypto'
 import type { Comment, Issue } from '../multica.ts'
 
@@ -62,6 +63,19 @@ const cap = (s: string, n: number) => (s.length > n ? `${s.slice(0, n - 1).trimE
 
 export function isFromFlow(c: Pick<Comment, 'author_type' | 'author_id'>, flowUserId: string): boolean {
   return c.author_type === 'member' && c.author_id === flowUserId
+}
+
+/**
+ * MS-5737: scripts write under fl0w's account too (check job results of spaeter-pruefen.sh, the chain
+ * watchdog's nudge, the alarm intake's reopen note). Such a comment is not an answer from fl0w: a card
+ * that asked for a decision and then got its check job result still waits for fl0w. Before this the
+ * check job comment counted as "the ball is with the agent" and the question never reached Telegram.
+ * Same patterns as FRAGE_AUTOMATIK in ~/.claude/scripts/ketten-waechter.py.
+ */
+const AUTOMATION_RE = /Ergebnis der Live-Prüfung|^Ketten-Wächter:|^\/note Der (?:Alarm|Wiederholer) ist zur/m
+
+export function isAutomation(c: Pick<Comment, 'author_type' | 'content'>): boolean {
+  return c.author_type === 'member' && AUTOMATION_RE.test(c.content)
 }
 
 /** Shorter agent comments are run errors ("You've hit your 5-hour limit ..."), not a result. */
@@ -249,7 +263,7 @@ export function extractQuestion(
   flowUserId: string,
 ): Question | null {
   if (!isCandidate(issue)) return null
-  const last = comments.at(-1)
+  const last = comments.filter((c) => !isAutomation(c)).at(-1)
   if (last && isFromFlow(last, flowUserId)) return null
   const d = issue.description ?? ''
 
