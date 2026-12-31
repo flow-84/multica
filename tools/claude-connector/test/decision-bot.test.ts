@@ -989,6 +989,19 @@ test('Schon gestellte Frage wird durch MS-4745 nicht neu verschickt, bekommt abe
   assert.deepEqual(row.optionen, [])
 })
 
+test('Prüfjob-Kommentar unter fl0ws Konto ist keine Antwort: die Frage bleibt gestellt (MS-5737)', () => {
+  const card = { title: 'Fan will kaufen', description: null, status: 'blocked' }
+  const frage = { author_type: 'agent', author_id: AGENT, content: BLOCK }
+  const pruefjob = { author_type: 'member', author_id: FLOW, content: `[@fl0w](mention://member/${FLOW}) Ergebnis der Live-Prüfung MS-5737:\n\nDeploy ist live.` }
+  const waechter = { author_type: 'member', author_id: FLOW, content: 'Ketten-Wächter: Diese Karte steht seit über 20 Minuten auf in_review.' }
+  const antwort = { author_type: 'member', author_id: FLOW, content: 'A, bitte schnell machen.' }
+  const nur = extractQuestion(card, [frage], FLOW)!
+  assert.equal(extractQuestion(card, [frage, pruefjob], FLOW)!.hash, nur.hash)
+  assert.equal(extractQuestion(card, [frage, pruefjob, waechter], FLOW)!.hash, nur.hash)
+  assert.equal(extractQuestion(card, [frage, pruefjob, antwort], FLOW), null)
+  assert.equal(extractQuestion(card, [frage, antwort, pruefjob], FLOW), null)
+})
+
 test('Zusammenhang: „Worum es geht“ geht vor, sonst der erste Absatz; Block ganz oben ohne Feld bleibt ohne (MS-4745)', () => {
   const agent = (content: string) => [{ author_type: 'agent', author_id: AGENT, content }]
   const card = { title: 'Karte', description: null, status: 'blocked' }
